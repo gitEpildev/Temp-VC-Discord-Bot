@@ -1,5 +1,7 @@
 import {
   SlashCommandBuilder,
+  ApplicationCommandOptionType,
+  ChannelType,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from "discord.js";
 
@@ -132,3 +134,19 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
     )
     .toJSON(),
 ];
+
+for (const command of commands) {
+  if (command.name !== "vc") continue;
+  for (const option of command.options ?? []) {
+    if (option.type !== ApplicationCommandOptionType.Subcommand) continue;
+    option.options ??= [];
+    option.options.push({
+      type: ApplicationCommandOptionType.Channel,
+      name: "channel",
+      description:
+        "Managed voice room to override (configured bot owners only)",
+      channel_types: [ChannelType.GuildVoice],
+      required: false,
+    });
+  }
+}

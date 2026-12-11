@@ -11,6 +11,8 @@ import {
   setOwnerPermissions,
   isAdmin,
   isBot,
+  isBotOwner,
+  canManageRoom,
 } from "../../services/PermissionService.js";
 import { log } from "../../services/LoggingService.js";
 import { validateRename, validateLimit } from "../../utils/validators.js";
@@ -30,7 +32,17 @@ export async function handleVc(
     return;
   }
 
-  const voiceChannel = member.voice.channel;
+  const targetChannel = interaction.options.getChannel("channel");
+  if (targetChannel && !isBotOwner(member.user.id)) {
+    await interaction.reply({
+      content: "Only a configured bot owner can target another room.",
+      ephemeral: true,
+    });
+    return;
+  }
+  const voiceChannel = targetChannel
+    ? await interaction.guild!.channels.fetch(targetChannel.id)
+    : member.voice.channel;
   if (!voiceChannel || !voiceChannel.isVoiceBased()) {
     await interaction.reply({
       content: "You must be in a voice channel to use this command.",
@@ -54,7 +66,7 @@ export async function handleVc(
     return;
   }
 
-  const isOwner = vc.ownerId === member.user.id;
+  const isOwner = canManageRoom(member.user.id, vc.ownerId);
   const isOrphaned =
     !isOwner &&
     !voiceChannel.members.has(vc.ownerId) &&
@@ -239,7 +251,11 @@ export async function handleVc(
       const targetMember = await interaction
         .guild!.members.fetch(targetUser.id)
         .catch(() => null);
-      if (targetMember && isAdmin(targetMember)) {
+      if (
+        targetMember &&
+        isAdmin(targetMember) &&
+        !isBotOwner(member.user.id)
+      ) {
         await interaction.reply({
           content: "Cannot transfer to an admin (they already have access).",
           ephemeral: true,
@@ -306,7 +322,7 @@ export async function handleVc(
     }
 
     case "claim": {
-      if (!isOrphaned) {
+      if (!isOrphaned && !isBotOwner(member.user.id)) {
         await interaction.reply({
           content:
             "You can only claim when the owner has left for the configured timeout.",

@@ -146,9 +146,13 @@ export function buildControlPanelComponents(options?: {
   return [row1, row2, row3, row4, row5];
 }
 
-export function buildRenameModal(): ModalBuilder {
+export function buildRenameModal(voiceChannelId?: string): ModalBuilder {
   return new ModalBuilder()
-    .setCustomId(MODAL_IDS.rename)
+    .setCustomId(
+      voiceChannelId
+        ? `${MODAL_IDS.rename}:${voiceChannelId}`
+        : MODAL_IDS.rename,
+    )
     .setTitle("✏️ Rename Channel")
     .addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
@@ -164,9 +168,11 @@ export function buildRenameModal(): ModalBuilder {
     );
 }
 
-export function buildLimitModal(): ModalBuilder {
+export function buildLimitModal(voiceChannelId?: string): ModalBuilder {
   return new ModalBuilder()
-    .setCustomId(MODAL_IDS.limit)
+    .setCustomId(
+      voiceChannelId ? `${MODAL_IDS.limit}:${voiceChannelId}` : MODAL_IDS.limit,
+    )
     .setTitle("👥 Set User Limit")
     .addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(

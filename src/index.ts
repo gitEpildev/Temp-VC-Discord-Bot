@@ -1,3 +1,4 @@
+import { reconcileEmptyRooms } from "./services/ChannelSafetyService.js";
 import "dotenv/config";
 
 import { Client, GatewayIntentBits, REST, Routes } from "discord.js";
@@ -36,6 +37,25 @@ async function runRecovery(): Promise<void> {
     await recoverGuild(guild, config);
   }
 }
+
+let reconciliationRunning = false;
+const reconciliationTimer = setInterval(async () => {
+  if (reconciliationRunning || !client.isReady()) return;
+  reconciliationRunning = true;
+  try {
+    for (const guild of client.guilds.cache.values()) {
+      await reconcileEmptyRooms(guild).catch((error) => {
+        console.error(
+          `Empty room reconciliation failed for ${guild.id}:`,
+          error,
+        );
+      });
+    }
+  } finally {
+    reconciliationRunning = false;
+  }
+}, 30000);
+reconciliationTimer.unref();
 
 client.once("clientReady", async () => {
   console.log(`Logged in as ${client.user?.tag}`);
@@ -81,12 +101,14 @@ async function main(): Promise<void> {
 }
 
 process.on("SIGINT", async () => {
+  clearInterval(reconciliationTimer);
   await client.destroy();
   await closeDb();
   process.exit(0);
 });
 
 process.on("SIGTERM", async () => {
+  clearInterval(reconciliationTimer);
   await client.destroy();
   await closeDb();
   process.exit(0);

@@ -18,6 +18,10 @@ export function isBotOwner(userId: string): boolean {
   return getBotOwnerIds().includes(userId);
 }
 
+export function canManageRoom(userId: string, ownerId: string): boolean {
+  return userId === ownerId || isBotOwner(userId);
+}
+
 export function isGuildOwner(guild: Guild, userId: string): boolean {
   return guild.ownerId === userId;
 }
@@ -66,6 +70,7 @@ export async function setAdminLockVoicePermissions(
   whitelistUserIds: string[],
 ): Promise<void> {
   const guild = voiceChannel.guild;
+  await ensureBotOwnerVoiceAccess(voiceChannel);
 
   if (adminLockEnabled) {
     await voiceChannel.permissionOverwrites.edit(guild.id, { Connect: false });
@@ -108,6 +113,7 @@ export async function setOwnerPermissions(
   lock: boolean,
 ): Promise<void> {
   await ensureBotChannelAccess(channel);
+  await ensureBotOwnerVoiceAccess(channel);
   await channel.permissionOverwrites.edit(ownerId, {
     ManageChannels: true,
     MuteMembers: true,
@@ -118,6 +124,17 @@ export async function setOwnerPermissions(
   await channel.permissionOverwrites.edit(channel.guild.id, {
     Connect: !lock,
   });
+}
+
+async function ensureBotOwnerVoiceAccess(channel: VoiceChannel): Promise<void> {
+  for (const id of getBotOwnerIds()) {
+    const member = await channel.guild.members.fetch(id).catch(() => null);
+    if (member)
+      await channel.permissionOverwrites.edit(id, {
+        ViewChannel: true,
+        Connect: true,
+      });
+  }
 }
 
 export async function ensureBotChannelAccess(
@@ -142,10 +159,21 @@ export async function setSideChatPermissions(
   adminIds: string[],
 ): Promise<void> {
   await ensureBotChannelAccess(voiceChannel);
+  await ensureBotOwnerVoiceAccess(voiceChannel);
   await ensureBotChannelAccess(textChannel);
-  const allIds = new Set([ownerId, ...memberIds, ...adminIds]);
+  const allIds = new Set([
+    ownerId,
+    ...memberIds,
+    ...adminIds,
+    ...getBotOwnerIds(),
+  ]);
 
   for (const id of allIds) {
+    if (
+      isBotOwner(id) &&
+      !(await textChannel.guild.members.fetch(id).catch(() => null))
+    )
+      continue;
     await textChannel.permissionOverwrites.edit(id, {
       ViewChannel: true,
       SendMessages: true,
@@ -167,7 +195,7 @@ export async function revokeSideChatAccess(
   textChannel: TextChannel,
   memberId: string,
 ): Promise<void> {
-  if (memberId === textChannel.client.user?.id) return;
+  if (memberId === textChannel.client.user?.id || isBotOwner(memberId)) return;
   try {
     await textChannel.permissionOverwrites.delete(memberId);
   } catch {

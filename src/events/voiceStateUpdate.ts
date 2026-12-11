@@ -11,7 +11,7 @@ import {
   addMemberToSideChat,
   removeMemberFromSideChat,
 } from "../services/VoiceService.js";
-import { isAdmin } from "../services/PermissionService.js";
+import { isAdmin, isBotOwner } from "../services/PermissionService.js";
 import { isWhitelisted } from "../services/WhitelistService.js";
 import { cancelDelete } from "../utils/timers.js";
 import { scheduleEmptyRoomDeletion } from "../services/ChannelSafetyService.js";
@@ -45,6 +45,11 @@ export function registerVoiceStateUpdate(client: Client): void {
         if (leftChannelId) {
           const vcLeft = await getVoiceChannel(leftChannelId, guildId);
           if (vcLeft) {
+            scheduleEmptyRoomDeletion(
+              newState.guild,
+              leftChannelId,
+              config.deleteDelaySeconds,
+            );
             const textChannel = await client.channels
               .fetch(vcLeft.textChannelId)
               .catch(() => null);
@@ -55,12 +60,6 @@ export function registerVoiceStateUpdate(client: Client): void {
                 oldState.member.id,
               );
             }
-
-            scheduleEmptyRoomDeletion(
-              newState.guild,
-              leftChannelId,
-              config.deleteDelaySeconds,
-            );
 
             if (oldState.member?.id === vcLeft.ownerId) {
               await updateLastOwnerSeen(leftChannelId, Date.now());
@@ -142,7 +141,11 @@ export function registerVoiceStateUpdate(client: Client): void {
               (await newState.guild.members
                 .fetch(newState.member.id)
                 .catch(() => null)) ?? newState.member;
-            if (vc.adminLocked && !isAdmin(joinMember)) {
+            if (
+              vc.adminLocked &&
+              !isAdmin(joinMember) &&
+              !isBotOwner(joinMember.id)
+            ) {
               if (await isWhitelisted(joinedChannelId, joinMember.id)) {
                 cancelDelete(joinedChannelId);
                 const textChannel = await client.channels.fetch(

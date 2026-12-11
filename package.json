@@ -1,6 +1,6 @@
 {
   "name": "voice-chat-bot",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Discord temporary voice rooms with per-server ownership and safe cleanup",
   "type": "module",
   "main": "dist/index.js",

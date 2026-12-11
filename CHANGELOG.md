@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## 1.1.2 - 11 December 2026
+
+### Fixed
+
+- Empty rooms are checked every 30 seconds so missed leave events and failed deletion attempts can recover.
+- Cleanup is scheduled before optional side-chat permission work and panel repair.
+- Repeated checks preserve the deletion countdown and avoid concurrent deletion attempts.
+- Newly created, occupied and protected rooms remain guarded during cleanup.
+
+### Added
+
+- Configured bot owners can control any managed room without claiming ownership.
+- Every `/vc` subcommand accepts an optional `channel` target for configured bot owners.
+- Bot owners can use another room's panel outside voice and retain access to private chats and locked rooms.
+- Regression tests for recovery, owner overrides, remote modals and normal-user restrictions.
+
+### Changed
+
+- Rename and limit modals retain their original room target when a user moves.
+
+## CI improvements - 4 November 2026
 
 ### Added
 

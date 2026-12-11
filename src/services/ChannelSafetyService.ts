@@ -1,8 +1,12 @@
 import { ChannelType, type Guild } from "discord.js";
-import { query } from "../db/postgres.js";
+import { query, queryAll } from "../db/postgres.js";
 import { getVoiceChannel } from "./VoiceService.js";
 import { getConfig } from "./ConfigService.js";
-import { cancelDelete, scheduleDelete } from "../utils/timers.js";
+import {
+  cancelDelete,
+  scheduleDelete,
+  hasDeleteTimer,
+} from "../utils/timers.js";
 
 export const PROTECTED_CHANNEL_IDS = new Set([
   "1554548888289943663",
@@ -30,7 +34,22 @@ export async function fetchChannel(guild: Guild, id: string) {
   }
 }
 
+const activeDeletions = new Set<string>();
+
 export async function deleteEmptyRoom(
+  guild: Guild,
+  channelId: string,
+): Promise<boolean> {
+  if (activeDeletions.has(channelId)) return false;
+  activeDeletions.add(channelId);
+  try {
+    return await removeEmptyRoom(guild, channelId);
+  } finally {
+    activeDeletions.delete(channelId);
+  }
+}
+
+async function removeEmptyRoom(
   guild: Guild,
   channelId: string,
 ): Promise<boolean> {
@@ -65,6 +84,7 @@ export async function deleteEmptyRoom(
     `DELETE FROM voice_channels WHERE "guildId" = $1 AND "voiceChannelId" = $2`,
     [guild.id, channelId],
   );
+  console.info(`Deleted empty voice room ${channelId} in guild ${guild.id}.`);
   return true;
 }
 
@@ -73,9 +93,31 @@ export function scheduleEmptyRoomDeletion(
   channelId: string,
   delaySeconds: number,
 ): void {
-  cancelDelete(channelId);
-  if (isProtectedChannel(channelId) || isOccupied(guild, channelId)) return;
+  if (isProtectedChannel(channelId) || isOccupied(guild, channelId)) {
+    cancelDelete(channelId);
+    return;
+  }
+  if (hasDeleteTimer(channelId)) return;
   scheduleDelete(channelId, Math.max(1000, delaySeconds * 1000), async () => {
     await deleteEmptyRoom(guild, channelId);
   });
+}
+
+export async function reconcileEmptyRooms(guild: Guild): Promise<void> {
+  if (!guild.available || !guild.client.isReady()) return;
+  const config = await getConfig(guild.id);
+  if (!config?.enabled) return;
+  const rows = await queryAll<{ voiceChannelId: string; createdAt: string }>(
+    `SELECT "voiceChannelId", "createdAt" FROM voice_channels WHERE "guildId" = $1`,
+    [guild.id],
+  );
+  for (const row of rows) {
+    // Give newly created rooms time to finish moving their owner.
+    if (Date.now() - Number(row.createdAt) < 60000) continue;
+    scheduleEmptyRoomDeletion(
+      guild,
+      row.voiceChannelId,
+      config.deleteDelaySeconds,
+    );
+  }
 }

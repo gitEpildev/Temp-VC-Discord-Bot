@@ -13,6 +13,8 @@ Maintained by Epildev, Epildevconnect Ltd. Source: [gitEpildev/Temp-VC-Discord-B
 - Creation, transfer and claim share a database lock to enforce the ownership limit.
 - Room panels show the owner's username with an initial capital, for example `✧ Epildev's Voice`, with the original room creation timestamp. Discord displays the time in the viewer's local format.
 - Empty rooms are removed after the configured delay, which defaults to 10 seconds. Occupancy is checked again immediately before deletion. Bots count as occupants.
+- A 30-second recovery check reschedules cleanup after missed events or failed deletion attempts.
+- Configured bot owners can override managed-room controls without claiming ownership, using panels or the optional `/vc` channel target.
 - Joining a room cancels pending deletion. Mute and deafen changes do not trigger room cleanup.
 - Recovery retains room records when Discord returns a permission or network error. Unrecognised channels are never removed automatically.
 - Channel `1554548888289943663` and its paired text channel `1554548892023005224` are protected from deletion, including during startup, repair and reset.

@@ -3,6 +3,7 @@ import { refreshRoomPanel } from "../services/ControlPanelService.js";
 import type {
   Client,
   ButtonInteraction,
+  ModalSubmitInteraction,
   UserSelectMenuInteraction,
   GuildMember,
   VoiceChannel,
@@ -29,6 +30,8 @@ import {
   setAdminLockVoicePermissions,
   isAdmin,
   isBot,
+  isBotOwner,
+  canManageRoom,
 } from "../services/PermissionService.js";
 import { log } from "../services/LoggingService.js";
 import {
@@ -62,16 +65,12 @@ function isControlPanelCustomId(id: string): id is (typeof CUSTOM_IDS)[number] {
   return CUSTOM_IDS.includes(id as (typeof CUSTOM_IDS)[number]);
 }
 
-async function getMemberVoiceChannel(
-  member: GuildMember,
-): Promise<VoiceChannel | null> {
-  if (!member.voice.channelId) return null;
-  const ch = await member.voice.channel;
-  return ch?.isVoiceBased() ? (ch as VoiceChannel) : null;
-}
-
-async function resolveVoiceContext(
-  interaction: ButtonInteraction | UserSelectMenuInteraction,
+export async function resolveVoiceContext(
+  interaction:
+    | ButtonInteraction
+    | UserSelectMenuInteraction
+    | ModalSubmitInteraction,
+  targetChannelId?: string,
 ): Promise<{
   voiceChannel: VoiceChannel;
   vc: NonNullable<Awaited<ReturnType<typeof getVoiceChannel>>>;
@@ -83,25 +82,30 @@ async function resolveVoiceContext(
   if (!config) return null;
 
   const guildId = interaction.guildId!;
-  let voiceChannel: VoiceChannel | null = await getMemberVoiceChannel(member);
-  let vc = voiceChannel
-    ? await getVoiceChannel(voiceChannel.id, guildId)
-    : null;
-
   const vcByText = await getVoiceChannelByTextChannelId(
     interaction.channelId ?? "",
     guildId,
   );
-  if (
-    !vc &&
-    vcByText &&
-    vcByText.guildId === guildId &&
-    member.voice.channelId === vcByText.voiceChannelId
-  ) {
-    const ch = await interaction.guild.channels.fetch(vcByText.voiceChannelId);
-    voiceChannel = ch?.isVoiceBased() ? (ch as VoiceChannel) : null;
-    vc = vcByText;
+  const override = isBotOwner(member.id);
+  const selectedId =
+    targetChannelId ??
+    (override && vcByText ? vcByText.voiceChannelId : member.voice.channelId);
+  if (!override && selectedId !== member.voice.channelId) {
+    await interaction.reply({
+      content: "Join the room before using its controls.",
+      ephemeral: true,
+    });
+    return null;
   }
+  const channel = selectedId
+    ? await interaction.guild.channels.fetch(selectedId)
+    : null;
+  const voiceChannel = channel?.isVoiceBased()
+    ? (channel as VoiceChannel)
+    : null;
+  const vc = voiceChannel
+    ? await getVoiceChannel(voiceChannel.id, guildId)
+    : null;
 
   if (!voiceChannel || !vc) {
     if (!interaction.replied) {
@@ -115,7 +119,7 @@ async function resolveVoiceContext(
     return null;
   }
 
-  const inSideChat = vcByText?.textChannelId === interaction.channelId;
+  const inSideChat = vcByText?.voiceChannelId === voiceChannel.id;
   const inControlPanel =
     config.controlPanelChannelId &&
     interaction.channelId === config.controlPanelChannelId;
@@ -161,11 +165,12 @@ export function registerInteractionCreate(client: Client): void {
         }
         const { voiceChannel, vc, config } = ctx;
         const member = interaction.member as GuildMember;
-        const isOwner = vc.ownerId === member.id;
+        const isOwner = canManageRoom(member.id, vc.ownerId);
         const canClaim =
-          !isOwner &&
-          isOrphaned(vc, config, voiceChannel) &&
-          voiceChannel.members.has(member.id);
+          isBotOwner(member.id) ||
+          (!isOwner &&
+            isOrphaned(vc, config, voiceChannel) &&
+            voiceChannel.members.has(member.id));
 
         switch (interaction.customId) {
           case "vc:rename":
@@ -176,7 +181,7 @@ export function registerInteractionCreate(client: Client): void {
               });
               return;
             }
-            await interaction.showModal(buildRenameModal());
+            await interaction.showModal(buildRenameModal(voiceChannel.id));
             return;
 
           case "vc:limit":
@@ -187,7 +192,7 @@ export function registerInteractionCreate(client: Client): void {
               });
               return;
             }
-            await interaction.showModal(buildLimitModal());
+            await interaction.showModal(buildLimitModal(voiceChannel.id));
             return;
 
           case "vc:lock":
@@ -223,7 +228,7 @@ export function registerInteractionCreate(client: Client): void {
             return;
 
           case "vc:adminlock":
-            if (!isOwner || !isAdmin(member)) {
+            if (!isBotOwner(member.id) && (!isOwner || !isAdmin(member))) {
               await interaction.reply({
                 content:
                   "Admin Lock is only available to admins who own this voice channel.",
@@ -249,6 +254,7 @@ export function registerInteractionCreate(client: Client): void {
                 for (const [, m] of voiceChannel.members) {
                   if (
                     !isAdmin(m) &&
+                    !isBotOwner(m.id) &&
                     !m.user.bot &&
                     !(await isWhitelisted(voiceChannel.id, m.id))
                   ) {
@@ -499,86 +505,50 @@ export function registerInteractionCreate(client: Client): void {
       }
 
       if (interaction.isModalSubmit()) {
-        if (interaction.customId === MODAL_IDS.rename) {
-          const name = interaction.fields.getTextInputValue("name");
-          const { valid, error } = validateRename(name);
-          if (!valid) {
-            await interaction.reply({
-              content: error ?? "Invalid name.",
-              ephemeral: true,
-            });
-            return;
-          }
-          const member = interaction.member as GuildMember;
-          if (!member.voice.channelId) {
-            await interaction.reply({
-              content: "You must be in a voice channel.",
-              ephemeral: true,
-            });
-            return;
-          }
-          const vc = await getVoiceChannel(
-            member.voice.channelId,
-            interaction.guildId ?? undefined,
-          );
-          if (!vc || vc.ownerId !== member.id) {
-            await interaction.reply({
-              content: "Only the owner can rename.",
-              ephemeral: true,
-            });
-            return;
-          }
-          const voiceChannel = (await client.channels.fetch(
-            member.voice.channelId,
-          )) as VoiceChannel;
-          await voiceChannel.setName(name.trim().slice(0, 100));
+        const rename =
+          interaction.customId === MODAL_IDS.rename ||
+          interaction.customId.startsWith(`${MODAL_IDS.rename}:`);
+        const limit =
+          interaction.customId === MODAL_IDS.limit ||
+          interaction.customId.startsWith(`${MODAL_IDS.limit}:`);
+        if (!rename && !limit) return;
+        const baseId = rename ? MODAL_IDS.rename : MODAL_IDS.limit;
+        const targetId =
+          interaction.customId.slice(baseId.length + 1) || undefined;
+        const ctx = await resolveVoiceContext(interaction, targetId);
+        if (!ctx) return;
+        const { voiceChannel, vc } = ctx;
+        const member = interaction.member as GuildMember;
+        if (!canManageRoom(member.id, vc.ownerId)) {
           await interaction.reply({
-            content: "✏️ Channel renamed.",
+            content:
+              "Only the room owner or a configured bot owner can change this room.",
             ephemeral: true,
           });
           return;
         }
-
-        if (interaction.customId === MODAL_IDS.limit) {
-          const raw = interaction.fields.getTextInputValue("limit");
-          const num = parseInt(raw, 10);
-          const { valid, error } = validateLimit(num);
-          if (!valid) {
-            await interaction.reply({
-              content: error ?? "Invalid limit.",
-              ephemeral: true,
-            });
-            return;
-          }
-          const member = interaction.member as GuildMember;
-          const voiceChannel = member.voice.channelId
-            ? await client.channels.fetch(member.voice.channelId)
-            : null;
-          if (!voiceChannel || !voiceChannel.isVoiceBased()) {
-            await interaction.reply({
-              content: "You must be in a voice channel.",
-              ephemeral: true,
-            });
-            return;
-          }
-          const vc = await getVoiceChannel(
-            voiceChannel.id,
-            interaction.guildId ?? undefined,
-          );
-          if (!vc || vc.ownerId !== member.id) {
-            await interaction.reply({
-              content: "Only the owner can set the limit.",
-              ephemeral: true,
-            });
-            return;
-          }
-          await (voiceChannel as VoiceChannel).setUserLimit(num);
+        const value = interaction.fields.getTextInputValue(
+          rename ? "name" : "limit",
+        );
+        const number = Number(value);
+        const { valid, error } = rename
+          ? validateRename(value)
+          : validateLimit(number);
+        if (!valid) {
           await interaction.reply({
-            content: `👥 User limit set to ${num}.`,
+            content: error ?? "Invalid value.",
             ephemeral: true,
           });
           return;
         }
+        await interaction.deferReply({ ephemeral: true });
+        if (rename) await voiceChannel.setName(value.trim().slice(0, 100));
+        else await voiceChannel.setUserLimit(number);
+        await interaction.editReply({
+          content: rename
+            ? "✏️ Channel renamed."
+            : `👥 User limit set to ${number}.`,
+        });
         return;
       }
 
@@ -618,13 +588,13 @@ export function registerInteractionCreate(client: Client): void {
           return;
         }
 
-        const isOwner = vc.ownerId === member.id;
+        const isOwner = canManageRoom(member.id, vc.ownerId);
         const targetMember =
           voiceChannel.members.get(targetUser.id) ??
           (await interaction
             .guild!.members.fetch(targetUser.id)
             .catch(() => null));
-        if (targetMember && isAdmin(targetMember)) {
+        if (targetMember && isAdmin(targetMember) && !isBotOwner(member.id)) {
           await interaction.reply({
             content: "Cannot target admins.",
             ephemeral: true,
@@ -763,7 +733,7 @@ export function registerInteractionCreate(client: Client): void {
             return;
 
           case "vc:whitelist": {
-            if (!isOwner || !isAdmin(member)) {
+            if (!isBotOwner(member.id) && (!isOwner || !isAdmin(member))) {
               await interaction.reply({
                 content:
                   "Whitelist is only available to admins who own this voice channel.",

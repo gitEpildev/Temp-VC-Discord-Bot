@@ -257,3 +257,95 @@ test("repair edits an old panel beyond the first message page", async () => {
   assert.equal(edits, 1);
   assert.equal(sends, 0);
 });
+
+test("reconciliation schedules an empty room after a missed leave event", async () => {
+  const { reconcileEmptyRooms } =
+    await import("../src/services/ChannelSafetyService.js");
+  const { guild, deleted } = fixture();
+  mock.method(getPool(), "query", async (statement: string) => ({
+    rows: statement.includes("guild_config")
+      ? [{ ...config, deleteDelaySeconds: 10 }]
+      : statement.startsWith("SELECT")
+        ? [{ ...row, createdAt: 1 }]
+        : [],
+  }));
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    assert.equal(hasDeleteTimer("voice"), false);
+    await reconcileEmptyRooms(guild);
+    assert.equal(hasDeleteTimer("voice"), true);
+    mock.timers.tick(10000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(deleted, ["voice", "text"]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("repeated reconciliation does not restart an existing deletion countdown", async () => {
+  const { guild, deleted } = fixture();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    scheduleEmptyRoomDeletion(guild, "voice", 10);
+    mock.timers.tick(9000);
+    scheduleEmptyRoomDeletion(guild, "voice", 10);
+    mock.timers.tick(1000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(deleted, ["voice", "text"]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("reconciliation retries a failed deletion on the next check", async () => {
+  const { reconcileEmptyRooms } =
+    await import("../src/services/ChannelSafetyService.js");
+  const { guild, deleted } = fixture();
+  mock.method(getPool(), "query", async (statement: string) => ({
+    rows: statement.includes("guild_config")
+      ? [{ ...config, deleteDelaySeconds: 1 }]
+      : statement.startsWith("SELECT")
+        ? [{ ...row, createdAt: 1 }]
+        : [],
+  }));
+  const fetch = guild.channels.fetch.bind(guild.channels);
+  let failing = true;
+  mock.method(guild.channels, "fetch", async (id: string) => {
+    if (failing) throw new Error("Temporary outage");
+    return fetch(id);
+  });
+  mock.method(console, "error", () => {});
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await reconcileEmptyRooms(guild);
+    mock.timers.tick(1000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(deleted, []);
+    assert.equal(hasDeleteTimer("voice"), false);
+    failing = false;
+    await reconcileEmptyRooms(guild);
+    mock.timers.tick(1000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(deleted, ["voice", "text"]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("reconciliation retains occupied and recently created rooms", async () => {
+  const { reconcileEmptyRooms } =
+    await import("../src/services/ChannelSafetyService.js");
+  const { guild, states } = fixture();
+  let createdAt = Date.now();
+  mock.method(getPool(), "query", async (statement: string) => ({
+    rows: statement.includes("guild_config")
+      ? [{ ...config, deleteDelaySeconds: 1 }]
+      : [{ ...row, createdAt }],
+  }));
+  await reconcileEmptyRooms(guild);
+  assert.equal(hasDeleteTimer("voice"), false);
+  createdAt = 1;
+  states.set("bot", { channelId: "voice", bot: true });
+  await reconcileEmptyRooms(guild);
+  assert.equal(hasDeleteTimer("voice"), false);
+});

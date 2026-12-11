@@ -35,6 +35,12 @@ export async function recoverGuild(
     [guild.id],
   );
   for (const row of rows) {
+    if (config.enabled)
+      scheduleEmptyRoomDeletion(
+        guild,
+        row.voiceChannelId,
+        config.deleteDelaySeconds,
+      );
     try {
       const voice = await fetchChannel(guild, row.voiceChannelId);
       const text = await fetchChannel(guild, row.textChannelId);
@@ -46,12 +52,6 @@ export async function recoverGuild(
         if (await ensureRoomControlPanel(text, config, guild.client.user!.id))
           repaired++;
       }
-      if (config.enabled)
-        scheduleEmptyRoomDeletion(
-          guild,
-          row.voiceChannelId,
-          config.deleteDelaySeconds,
-        );
     } catch (error) {
       console.error(`Room recovery failed for ${row.voiceChannelId}:`, error);
     }

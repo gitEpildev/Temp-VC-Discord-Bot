@@ -40,3 +40,15 @@ Voice channel `1554548888289943663` and its text channel `1554548892023005224` a
 ## Panel identity
 
 Room footers use the owner's account username with an initial capital, such as `✧ Epildev's Voice`. Server nicknames are not used. The timestamp remains the room's original creation time. Discord formats it for each viewer.
+
+## Bot-owner overrides
+
+`BOT_OWNER` is a comma-separated list of trusted Discord account IDs. These users can operate any managed room through its panel without joining it or claiming ownership. They retain access to private room chats and locked rooms.
+
+A configured bot owner can also target a room with `/vc lock channel:<room>`, `/vc rename name:<name> channel:<room>` and the other `/vc` subcommands. Ordinary users cannot use the `channel` override. Discord's own server access rules still apply.
+
+Override actions retain the recorded room owner. Transfers and claims still enforce one owned room per user per server. Protected channels remain exempt from automated deletion.
+
+## Cleanup recovery
+
+Normal leave events schedule the configured deletion delay. A separate check runs every 30 seconds to recover missed events and retry failed deletions. It keeps existing countdowns and skips rooms created within the last 60 seconds while their initial setup finishes. Both humans and bots count as occupants.
